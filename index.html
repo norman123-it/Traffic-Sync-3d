@@ -1,0 +1,1277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TrafficSync — Physical Device 3D Prototype</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Inter Font -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+    <!-- Three.js r128 & OrbitControls -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            background-color: #0b1120;
+            color: #f8fafc;
+            user-select: none;
+        }
+        .font-mono-tech {
+            font-family: 'JetBrains Mono', monospace;
+        }
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+        }
+        .glass {
+            background: rgba(15, 23, 42, 0.80);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(148, 163, 184, 0.18);
+            box-shadow: 0 12px 32px -6px rgba(0, 0, 0, 0.55);
+        }
+        .label-3d {
+            position: absolute;
+            transform: translate(-50%, -100%);
+            pointer-events: none;
+            background: rgba(15, 23, 42, 0.88);
+            border: 1px solid rgba(56, 189, 248, 0.45);
+            color: #e2e8f0;
+            padding: 3px 8px;
+            border-radius: 6px;
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 0.03em;
+            white-space: nowrap;
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+            transition: opacity 0.2s ease;
+        }
+        .label-3d::after {
+            content: '';
+            position: absolute;
+            left: 50%;
+            bottom: -5px;
+            transform: translateX(-50%);
+            border-width: 5px 4px 0 4px;
+            border-style: solid;
+            border-color: rgba(56, 189, 248, 0.55) transparent transparent transparent;
+        }
+        .custom-scroll::-webkit-scrollbar { width: 5px; }
+        .custom-scroll::-webkit-scrollbar-track { background: transparent; }
+        .custom-scroll::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.3); border-radius: 9999px; }
+
+        /* Range Slider Styling */
+        input[type="range"].cad-slider {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 6px;
+            border-radius: 9999px;
+            background: #1e293b;
+            outline: none;
+        }
+        input[type="range"].cad-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #38bdf8;
+            cursor: pointer;
+            border: 2px solid #0f172a;
+            box-shadow: 0 0 8px rgba(56, 189, 248, 0.6);
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 3D WebGL Canvas -->
+    <div id="canvas-container"></div>
+
+    <!-- 3D Floating Callout Labels Layer -->
+    <div id="labels-layer" class="fixed inset-0 pointer-events-none overflow-hidden z-10"></div>
+
+    <!-- Top-Left Header & Collapsible Control Panel -->
+    <div class="fixed top-4 left-4 z-20 flex flex-col gap-2.5 max-w-[18.5rem] sm:max-w-[20rem]">
+        <!-- Header Card -->
+        <div class="glass rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
+            <div>
+                <div class="flex items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full bg-sky-400 shadow-[0_0_10px_#38bdf8]"></span>
+                    <h1 class="text-sm font-bold tracking-tight text-white">TrafficSync — Physical Device 3D Prototype</h1>
+                </div>
+                <p class="text-[11px] text-slate-400 mt-0.5">Interactive Hardware Assembly Model</p>
+            </div>
+            <button onclick="toggleLeftPanel()" class="p-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white transition" title="Toggle Controls">
+                <svg id="left-chevron" class="w-4 h-4 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+            </button>
+        </div>
+
+        <!-- Collapsible Controls -->
+        <div id="left-panel" class="glass rounded-2xl p-4 max-h-[calc(100vh-8.5rem)] overflow-y-auto custom-scroll space-y-4">
+
+            <!-- Live Fault Alert Banner (Hidden unless Lamp Fault is active) -->
+            <div id="fault-banner" class="hidden rounded-xl p-2.5 border bg-rose-500/15 border-rose-500/50 flex items-start gap-2.5">
+                <span class="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping mt-1 shrink-0"></span>
+                <div class="text-[11px] leading-snug">
+                    <div class="font-bold text-rose-300">FAULT DETECTED: Green LED</div>
+                    <div class="text-rose-200/85 font-mono-tech text-[10px] mt-0.5">LDR = Dark, Current = 0.00A</div>
+                </div>
+            </div>
+
+            <!-- View Modes Section -->
+            <div class="space-y-2.5">
+                <h2 class="text-[10px] font-bold uppercase tracking-wider text-slate-400">View Modes</h2>
+
+                <!-- Open Enclosure Door Toggle -->
+                <button onclick="toggleDoor()" id="btn-door" class="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold border transition bg-slate-800/70 border-slate-700/70 text-slate-200 hover:bg-slate-800">
+                    <span class="flex items-center gap-2">
+                        <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z"/></svg>
+                        Open Enclosure Door
+                    </span>
+                    <span id="badge-door" class="text-[10px] px-2 py-0.5 rounded-full bg-slate-700 text-slate-300">CLOSED</span>
+                </button>
+
+                <!-- Exploded View Slider -->
+                <div class="bg-slate-800/50 rounded-xl p-3 border border-slate-700/60">
+                    <div class="flex items-center justify-between text-xs mb-2">
+                        <span class="font-medium text-slate-200">Exploded View</span>
+                        <span id="explode-val" class="font-mono-tech text-[11px] text-sky-400 font-semibold">0%</span>
+                    </div>
+                    <input type="range" id="explode-slider" min="0" max="100" value="0" oninput="setExplode(this.value)" class="cad-slider w-full">
+                </div>
+
+                <!-- 3 Compact Checkboxes -->
+                <div class="grid grid-cols-3 gap-1.5">
+                    <label class="flex flex-col items-center justify-center p-2 rounded-xl bg-slate-800/50 border border-slate-700/60 cursor-pointer hover:bg-slate-800 transition">
+                        <input type="checkbox" id="chk-cones" checked onchange="toggleCones(this.checked)" class="accent-sky-400 mb-1">
+                        <span class="text-[10px] text-slate-300 font-medium text-center">Sensor Cones</span>
+                    </label>
+                    <label class="flex flex-col items-center justify-center p-2 rounded-xl bg-slate-800/50 border border-slate-700/60 cursor-pointer hover:bg-slate-800 transition">
+                        <input type="checkbox" id="chk-labels" checked onchange="toggleLabels(this.checked)" class="accent-sky-400 mb-1">
+                        <span class="text-[10px] text-slate-300 font-medium text-center">3D Labels</span>
+                    </label>
+                    <label class="flex flex-col items-center justify-center p-2 rounded-xl bg-slate-800/50 border border-slate-700/60 cursor-pointer hover:bg-slate-800 transition">
+                        <input type="checkbox" id="chk-rotate" onchange="toggleAutoRotate(this.checked)" class="accent-sky-400 mb-1">
+                        <span class="text-[10px] text-slate-300 font-medium text-center">Auto-Rotate</span>
+                    </label>
+                </div>
+            </div>
+
+            <!-- Hardware Live Test Section -->
+            <div class="space-y-2 pt-2 border-t border-slate-700/60">
+                <h2 class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Hardware Live Test</h2>
+                <div class="grid grid-cols-2 gap-1.5">
+                    <button onclick="setSignalMode('auto')" id="sig-auto" class="sig-btn px-2.5 py-2 rounded-xl text-xs font-semibold border transition bg-sky-500/20 border-sky-400/60 text-white">Auto Cycle</button>
+                    <button onclick="setSignalMode('red')" id="sig-red" class="sig-btn px-2.5 py-2 rounded-xl text-xs font-semibold border transition bg-slate-800/60 border-slate-700/60 text-slate-300 hover:bg-slate-800">Red LED</button>
+                    <button onclick="setSignalMode('yellow')" id="sig-yellow" class="sig-btn px-2.5 py-2 rounded-xl text-xs font-semibold border transition bg-slate-800/60 border-slate-700/60 text-slate-300 hover:bg-slate-800">Yellow LED</button>
+                    <button onclick="setSignalMode('green')" id="sig-green" class="sig-btn px-2.5 py-2 rounded-xl text-xs font-semibold border transition bg-slate-800/60 border-slate-700/60 text-slate-300 hover:bg-slate-800">Green LED</button>
+                </div>
+                <button onclick="setSignalMode('fault')" id="sig-fault" class="sig-btn w-full px-3 py-2.5 rounded-xl text-xs font-semibold border transition bg-slate-800/60 border-rose-500/30 text-rose-300 hover:bg-rose-500/15 flex items-center justify-center gap-2">
+                    <span class="w-2 h-2 rounded-full bg-rose-500"></span>
+                    Simulate Lamp Fault
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Right-Side Component Inspector Card -->
+    <div class="fixed top-4 right-4 z-20 glass rounded-2xl p-4 w-72 sm:w-80 hidden md:flex flex-col gap-3" id="inspector-card">
+        <div class="flex items-start justify-between gap-2">
+            <div>
+                <span id="insp-category" class="inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/30 mb-1">Hardware Assembly</span>
+                <h2 id="insp-name" class="text-sm font-bold text-white leading-snug">TrafficSync Prototype Unit</h2>
+            </div>
+            <button onclick="clearSelection()" id="insp-reset" class="hidden text-[10px] text-slate-400 hover:text-white px-2 py-1 rounded-lg bg-slate-800/70 transition">Reset</button>
+        </div>
+
+        <div class="space-y-2.5 text-xs">
+            <div>
+                <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-0.5">Role in TrafficSync</div>
+                <p id="insp-role" class="text-slate-200 leading-relaxed">Click any 3D hardware component on the mast or inside the controller enclosure to inspect its capstone function and wiring interface.</p>
+            </div>
+            <div class="bg-slate-800/60 rounded-xl p-2.5 border border-slate-700/60">
+                <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-0.5">Key Interface / Connection</div>
+                <p id="insp-interface" class="text-[11px] font-mono-tech text-sky-300 leading-snug">Wi-Fi / MQTT • GPIO • ADC • USB • 5V/12V DC</p>
+            </div>
+        </div>
+
+        <!-- Live Hardware Telemetry Strip -->
+        <div class="pt-3 border-t border-slate-700/60">
+            <div class="flex items-center justify-between mb-2">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Live Hardware Telemetry</span>
+                <span class="text-[10px] font-mono-tech text-emerald-400 flex items-center gap-1">
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> MQTT Connected
+                </span>
+            </div>
+            <div class="grid grid-cols-2 gap-1.5 font-mono-tech text-[11px]">
+                <div class="bg-slate-900/70 rounded-lg px-2.5 py-1.5 border border-slate-800">
+                    <div class="text-[9px] text-slate-400 font-sans">Commanded</div>
+                    <div id="tel-cmd" class="font-semibold text-emerald-400">GREEN</div>
+                </div>
+                <div class="bg-slate-900/70 rounded-lg px-2.5 py-1.5 border border-slate-800">
+                    <div class="text-[9px] text-slate-400 font-sans">LDR Sensor</div>
+                    <div id="tel-ldr" class="font-semibold text-emerald-400">LIT (OK)</div>
+                </div>
+                <div class="bg-slate-900/70 rounded-lg px-2.5 py-1.5 border border-slate-800">
+                    <div class="text-[9px] text-slate-400 font-sans">Current Draw</div>
+                    <div id="tel-curr" class="font-semibold text-sky-300">0.42 A</div>
+                </div>
+                <div class="bg-slate-900/70 rounded-lg px-2.5 py-1.5 border border-slate-800">
+                    <div class="text-[9px] text-slate-400 font-sans">Power Source</div>
+                    <div id="tel-pwr" class="font-semibold text-slate-200">AC / UPS</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bottom Camera Preset Bar -->
+    <div class="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 glass rounded-full p-1.5 flex items-center gap-1 sm:gap-1.5 max-w-[95vw] overflow-x-auto">
+        <button onclick="setCameraPreset('full')" id="cam-full" class="cam-btn px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition bg-sky-500 text-white shadow">Full Device</button>
+        <button onclick="setCameraPreset('box')" id="cam-box" class="cam-btn px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition text-slate-300 hover:text-white hover:bg-slate-700/60">Control Box (Internals)</button>
+        <button onclick="setCameraPreset('signal')" id="cam-signal" class="cam-btn px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition text-slate-300 hover:text-white hover:bg-slate-700/60">Signal Head & LDRs</button>
+        <button onclick="setCameraPreset('sensors')" id="cam-sensors" class="cam-btn px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition text-slate-300 hover:text-white hover:bg-slate-700/60">Camera & IR Sensors</button>
+    </div>
+
+<script>
+// ============================================================================
+// TRAFFICSYNC — PHYSICAL HARDWARE PROTOTYPE 3D MODEL (THREE.JS)
+// ============================================================================
+
+let scene, camera, renderer, controls;
+const clock = new THREE.Clock();
+
+// Application State
+const state = {
+    doorOpen: false,
+    doorAngle: 0,
+    explodeTarget: 0,
+    explodeCurrent: 0,
+    showCones: true,
+    showLabels: true,
+    autoRotate: false,
+    signalMode: 'auto', // 'auto' | 'red' | 'yellow' | 'green' | 'fault'
+    autoTimer: 0,
+    activeColor: 'green', // 'red' | 'yellow' | 'green'
+    selectedKey: null
+};
+
+// Camera Smooth Lerp State
+const camLerp = {
+    active: false,
+    pos: new THREE.Vector3(10.5, 9.5, 16.5),
+    target: new THREE.Vector3(0.8, 6.2, 0.2)
+};
+
+// Interactive & Animated References
+const clickableMeshes = [];
+const componentGroups = {};
+const explodableParts = [];
+const labels3D = [];
+const sensorCones = [];
+
+let doorPivot = null;
+let esp32WifiLed = null;
+let esp32FaultLed = null;
+let relayLeds = { red: null, yellow: null, green: null };
+let signalLeds = { red: null, yellow: null, green: null };
+let signalLights = { red: null, yellow: null, green: null };
+
+// Component Metadata for Click-to-Inspect
+const COMPONENT_DATA = {
+    baseplate: {
+        category: 'Mechanical Structure',
+        name: 'Tabletop Baseplate & Aluminum Mast',
+        role: 'Provides a rigid, portable tabletop mounting platform for the capstone defense prototype, supporting the vertical aluminum mast, cantilever arm, and weatherproof controller box.',
+        iface: '4-Bolt Mounting Flange • Internal Cable Routing'
+    },
+    signalHead: {
+        category: 'Traffic Actuation',
+        name: 'LED Traffic Light Module (3-Aspect)',
+        role: 'Displays Red, Yellow, and Green phases with hooded sun visors. Driven by the ESP32 via the 3-channel relay module using adaptive ML timing or local backup schedules.',
+        iface: '3-Channel Relay Output (5V/12V) • Common Ground'
+    },
+    ldrPods: {
+        category: 'Fault Detection Sensor',
+        name: 'LDR (Light Dependent Resistor) Pods',
+        role: 'Three photoresistor probes angled directly at the Red, Yellow, and Green lenses to verify actual physical illumination against ESP32 signal commands and detect burned-out lamps.',
+        iface: 'Analog Voltage Divider -> ESP32 ADC Pins'
+    },
+    usbCamera: {
+        category: 'Computer Vision Sensor',
+        name: 'USB Camera Module',
+        role: 'Captures real-time intersection video for vehicle detection, counting, queue length estimation, and abnormal traffic event / road obstruction alerts.',
+        iface: 'USB 2.0 Video Stream -> Central Processing PC'
+    },
+    irSensor: {
+        category: 'Sensor Fusion',
+        name: 'Infrared (IR) Vehicle Sensor Module',
+        role: 'Detects vehicle presence and passage using dual IR emitter/receiver diodes to supplement USB camera vision and improve counting reliability.',
+        iface: 'Digital Output (DO) -> ESP32 GPIO Pin'
+    },
+    enclosure: {
+        category: 'Weatherproof Housing',
+        name: 'Main Controller Enclosure & Wi-Fi Antenna',
+        role: 'Protects the distributed electronics with a hinged clear acrylic inspection door, sealed cable glands, and an external high-gain Wi-Fi/MQTT antenna for reliable wireless communication.',
+        iface: '2.4GHz SMA Antenna -> ESP32 • IP65 Cable Glands'
+    },
+    esp32: {
+        category: 'Distributed Controller',
+        name: 'ESP32 Microcontroller (ESP-WROOM-32)',
+        role: 'Core edge controller handling MQTT telemetry, adaptive signal execution, LDR/Current fault verification, and automatic local fixed-time backup if Wi-Fi drops.',
+        iface: 'Wi-Fi / MQTT to Central PC • GPIO to Relays • ADC to Sensors'
+    },
+    currentSensor: {
+        category: 'Electrical Fault Sensor',
+        name: 'Current Sensor Module (ACS712 / INA219)',
+        role: 'Monitors real-time electrical current draw of the LED traffic light circuit. Confirms open-circuit lamp failures (0.00A) alongside the LDR illumination sensors.',
+        iface: 'Inline Series Load • Analog/I2C -> ESP32'
+    },
+    relayModule: {
+        category: 'Signal Switching',
+        name: '3-Channel Relay / LED Driver Module',
+        role: 'Isolates the 3.3V ESP32 logic from the traffic light power circuit, cleanly switching the Red, Yellow, and Green LED aspects with safety interlocks.',
+        iface: '3x GPIO Control Lines -> High-Side Lamp Switching'
+    },
+    powerUps: {
+        category: 'Power Management',
+        name: 'Regulated Power Supply & Backup UPS',
+        role: 'Converts mains power to regulated 5V/12V DC for the ESP32, sensors, and LEDs, with an integrated lithium battery pack for uninterrupted operation during brief power outages.',
+        iface: '5V/12V Regulated Bus • Automatic Battery Failover'
+    }
+};
+
+// ============================================================================
+// INITIALIZATION
+// ============================================================================
+function init() {
+    const container = document.getElementById('canvas-container');
+
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1120);
+    scene.fog = new THREE.FogExp2(0x0b1120, 0.012);
+
+    camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 150);
+    camera.position.copy(camLerp.pos);
+
+    renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    container.appendChild(renderer.domElement);
+
+    controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+    controls.maxPolarAngle = Math.PI / 2 - 0.02;
+    controls.minDistance = 4.5;
+    controls.maxDistance = 36;
+    controls.target.copy(camLerp.target);
+    controls.addEventListener('start', () => { camLerp.active = false; });
+
+    setupStudioLighting();
+    buildCADFloor();
+    buildBaseplateAndMast();
+    buildSignalHeadAndLDRs();
+    buildUSBCamera();
+    buildIRSensor();
+    buildControllerEnclosure();
+
+    window.addEventListener('resize', onWindowResize);
+    setupClickToInspect();
+
+    animate();
+}
+
+function setupStudioLighting() {
+    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x1e293b, 0.75);
+    scene.add(hemi);
+
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.15);
+    keyLight.position.set(14, 22, 16);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.width = 2048;
+    keyLight.shadow.mapSize.height = 2048;
+    keyLight.shadow.camera.near = 2;
+    keyLight.shadow.camera.far = 60;
+    const d = 16;
+    keyLight.shadow.camera.left = -d;
+    keyLight.shadow.camera.right = d;
+    keyLight.shadow.camera.top = d;
+    keyLight.shadow.camera.bottom = -d;
+    keyLight.shadow.bias = -0.0005;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.45);
+    rimLight.position.set(-16, 12, -14);
+    scene.add(rimLight);
+}
+
+function buildCADFloor() {
+    const floor = new THREE.Mesh(
+        new THREE.PlaneGeometry(120, 120),
+        new THREE.MeshStandardMaterial({ color: 0x0b1120, roughness: 0.85, metalness: 0.15 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    // Subtle CAD Radial Grid
+    const polarGrid = new THREE.PolarGridHelper(18, 16, 8, 64, 0x1e293b, 0x1e293b);
+    polarGrid.position.y = 0.01;
+    scene.add(polarGrid);
+}
+
+// ============================================================================
+// 1. BASEPLATE & ALUMINUM MAST POLE
+// ============================================================================
+function buildBaseplateAndMast() {
+    const group = new THREE.Group();
+
+    const darkMetal = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.65 });
+    const aluminum = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.3, metalness: 0.8 });
+    const rubber = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.9 });
+
+    // Baseplate
+    const base = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.3, 4.4), darkMetal);
+    base.position.set(0, 0.27, 0);
+    base.castShadow = true;
+    base.receiveShadow = true;
+    group.add(base);
+
+    // Subtle cyan bevel trim
+    const trim = new THREE.Mesh(
+        new THREE.BoxGeometry(5.64, 0.05, 4.44),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.35 })
+    );
+    trim.position.set(0, 0.14, 0);
+    group.add(trim);
+
+    // 4 Corner Rubber Feet
+    [[-2.4, -1.8], [2.4, -1.8], [-2.4, 1.8], [2.4, 1.8]].forEach(([fx, fz]) => {
+        const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.12, 16), rubber);
+        foot.position.set(fx, 0.06, fz);
+        group.add(foot);
+    });
+
+    // Mounting Flange + 4 Hex Bolts
+    const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.9, 0.18, 24), aluminum);
+    flange.position.set(0, 0.51, 0);
+    flange.castShadow = true;
+    group.add(flange);
+
+    for (let i = 0; i < 4; i++) {
+        const angle = (i * Math.PI) / 2 + Math.PI / 4;
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.1, 6), darkMetal);
+        bolt.position.set(Math.cos(angle) * 0.62, 0.64, Math.sin(angle) * 0.62);
+        group.add(bolt);
+    }
+
+    // Vertical Aluminum Mast Pole
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 11.2, 24), aluminum);
+    mast.position.set(0, 6.1, 0);
+    mast.castShadow = true;
+    group.add(mast);
+
+    // Top Mast Cap
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.26, 0.16, 24), darkMetal);
+    cap.position.set(0, 11.75, 0);
+    group.add(cap);
+
+    // Horizontal Cantilever Arm (extends +X)
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 3.2, 16), aluminum);
+    arm.rotation.z = Math.PI / 2;
+    arm.position.set(1.6, 10.6, 0);
+    arm.castShadow = true;
+    group.add(arm);
+
+    // Collar Clamp at Mast-Arm Junction
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.55, 20), darkMetal);
+    collar.position.set(0, 10.6, 0);
+    group.add(collar);
+
+    scene.add(group);
+    registerComponent('baseplate', group);
+}
+
+// ============================================================================
+// 2 & 3. LED TRAFFIC LIGHT MODULE (3-ASPECT) & LDR SENSOR PODS
+// ============================================================================
+function buildSignalHeadAndLDRs() {
+    const housingMat = new THREE.MeshStandardMaterial({ color: 0x1e2430, roughness: 0.6, metalness: 0.3 });
+    const visorMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.7, side: THREE.DoubleSide });
+
+    // Signal Head Group
+    const sigGroup = new THREE.Group();
+    sigGroup.position.set(3.0, 9.4, 0);
+
+    // Back mounting bracket to cantilever arm
+    const mount = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 0.45), housingMat);
+    mount.position.set(0, 1.2, 0);
+    sigGroup.add(mount);
+
+    // Main 3-aspect housing
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.3, 3.45, 1.05), housingMat);
+    body.castShadow = true;
+    sigGroup.add(body);
+
+    const aspects = [
+        { key: 'red', y: 1.02, offColor: 0x450a0a, onColor: 0xef4444 },
+        { key: 'yellow', y: 0.0, offColor: 0x422006, onColor: 0xfacc15 },
+        { key: 'green', y: -1.02, offColor: 0x052e16, onColor: 0x22c55e }
+    ];
+
+    aspects.forEach(a => {
+        // Hooded Sun Visor (half cylinder)
+        const visor = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.46, 0.46, 0.75, 20, 1, true, -Math.PI * 0.65, Math.PI * 1.3),
+            visorMat
+        );
+        visor.rotation.x = Math.PI / 2;
+        visor.position.set(0, a.y + 0.05, 0.85);
+        sigGroup.add(visor);
+
+        // Glowing LED Lens
+        const lensMat = new THREE.MeshStandardMaterial({
+            color: a.offColor,
+            emissive: 0x000000,
+            emissiveIntensity: 0,
+            roughness: 0.2
+        });
+        const lens = new THREE.Mesh(new THREE.SphereGeometry(0.36, 20, 16, 0, Math.PI * 2, 0, Math.PI * 0.55), lensMat);
+        lens.rotation.x = Math.PI / 2;
+        lens.position.set(0, a.y, 0.46);
+        sigGroup.add(lens);
+        signalLeds[a.key] = { mesh: lens, mat: lensMat, offColor: a.offColor, onColor: a.onColor };
+
+        // Subtle PointLight for active glow
+        const pt = new THREE.PointLight(a.onColor, 0, 4.5);
+        pt.position.set(0, a.y, 1.1);
+        sigGroup.add(pt);
+        signalLights[a.key] = pt;
+    });
+
+    scene.add(sigGroup);
+    registerComponent('signalHead', sigGroup);
+    registerExplodable(sigGroup, new THREE.Vector3(1.6, 0, 0));
+    add3DLabel('LED Traffic Light', sigGroup, new THREE.Vector3(0, 2.0, 0));
+
+    // LDR Sensor Pods Group (3 probes mounted along right side of visors)
+    const ldrGroup = new THREE.Group();
+    ldrGroup.position.set(3.0, 9.4, 0);
+
+    const podMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.4 });
+    const copperMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.3, metalness: 0.7 });
+
+    aspects.forEach(a => {
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.14, 0.14), podMat);
+        arm.position.set(0.82, a.y, 0.58);
+        ldrGroup.add(arm);
+
+        const probe = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.24, 12), podMat);
+        probe.rotation.z = Math.PI / 2;
+        probe.rotation.y = 0.45;
+        probe.position.set(0.95, a.y, 0.72);
+        ldrGroup.add(probe);
+
+        // Copper Photoresistor Face angled toward LED lens
+        const face = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.04, 12), copperMat);
+        face.rotation.z = Math.PI / 2;
+        face.rotation.y = 0.45;
+        face.position.set(0.84, a.y, 0.76);
+        ldrGroup.add(face);
+    });
+
+    scene.add(ldrGroup);
+    registerComponent('ldrPods', ldrGroup);
+    registerExplodable(ldrGroup, new THREE.Vector3(2.9, 0, 0.8));
+    add3DLabel('LDR Fault Sensors', ldrGroup, new THREE.Vector3(1.15, 0.6, 0.8));
+}
+
+// ============================================================================
+// 4. USB CAMERA MODULE (TOP OF MAST)
+// ============================================================================
+function buildUSBCamera() {
+    const camGroup = new THREE.Group();
+    camGroup.position.set(0, 12.15, 0.2);
+
+    const bracketMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.6, roughness: 0.4 });
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.3, metalness: 0.2 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4 });
+
+    // Adjustable U-Bracket
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.45, 12), bracketMat);
+    stem.position.set(0, -0.25, -0.2);
+    camGroup.add(stem);
+
+    // Camera Housing (angled slightly downward)
+    const head = new THREE.Group();
+    head.rotation.x = 0.28;
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.58, 1.05), bodyMat);
+    body.castShadow = true;
+    head.add(body);
+
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 0.35, 20), darkMat);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, 0, 0.65);
+    head.add(barrel);
+
+    const glass = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.18, 0.05, 20),
+        new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0284c7, emissiveIntensity: 0.5, roughness: 0.1, metalness: 0.9 })
+    );
+    glass.rotation.x = Math.PI / 2;
+    glass.position.set(0, 0, 0.82);
+    head.add(glass);
+
+    // Status LED
+    const statusLed = new THREE.Mesh(
+        new THREE.SphereGeometry(0.05, 8, 8),
+        new THREE.MeshBasicMaterial({ color: 0x22c55e })
+    );
+    statusLed.position.set(0.28, 0.16, 0.53);
+    head.add(statusLed);
+
+    // Toggleable Translucent Cyan FOV Cone
+    const coneGeo = new THREE.ConeGeometry(2.6, 5.8, 24, 1, true);
+    const coneMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.13,
+        side: THREE.DoubleSide,
+        depthWrite: false
+    });
+    const fovCone = new THREE.Mesh(coneGeo, coneMat);
+    fovCone.rotation.x = -Math.PI / 2;
+    fovCone.position.set(0, 0, 3.7);
+    head.add(fovCone);
+    sensorCones.push(fovCone);
+
+    camGroup.add(head);
+
+    // USB Cable curving neatly into mast
+    const cableCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0, -0.5),
+        new THREE.Vector3(0, -0.2, -0.75),
+        new THREE.Vector3(0, -0.5, -0.25)
+    ]);
+    const cable = new THREE.Mesh(new THREE.TubeGeometry(cableCurve, 12, 0.04, 8, false), darkMat);
+    camGroup.add(cable);
+
+    scene.add(camGroup);
+    registerComponent('usbCamera', camGroup);
+    registerExplodable(camGroup, new THREE.Vector3(0, 1.8, 0.6));
+    add3DLabel('USB Camera', camGroup, new THREE.Vector3(0, 0.65, 0));
+}
+
+// ============================================================================
+// 5. INFRARED (IR) SENSOR MODULE (LOWER SIDE BRACKET)
+// ============================================================================
+function buildIRSensor() {
+    const irGroup = new THREE.Group();
+    irGroup.position.set(-0.95, 2.7, 0.2);
+
+    const bracketMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.6, roughness: 0.4 });
+    const pcbMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.4, metalness: 0.2 });
+
+    // Side mounting arm to mast
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.18, 0.22), bracketMat);
+    arm.position.set(0.45, 0, -0.2);
+    irGroup.add(arm);
+
+    // Blue PCB Housing
+    const pcb = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.55, 0.14), pcbMat);
+    pcb.castShadow = true;
+    irGroup.add(pcb);
+
+    // Dual IR Emitter (Clear) & Receiver (Dark Tinted) Diodes
+    const clearDiode = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.1, 0.1, 0.28, 12),
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.75, roughness: 0.1 })
+    );
+    clearDiode.rotation.x = Math.PI / 2;
+    clearDiode.position.set(-0.2, 0.05, 0.18);
+    irGroup.add(clearDiode);
+
+    const darkDiode = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.1, 0.1, 0.28, 12),
+        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.2, metalness: 0.5 })
+    );
+    darkDiode.rotation.x = Math.PI / 2;
+    darkDiode.position.set(0.2, 0.05, 0.18);
+    irGroup.add(darkDiode);
+
+    // Faint Magenta/Red IR Detection Beam
+    const beamGeo = new THREE.ConeGeometry(0.75, 3.8, 16, 1, true);
+    const beamMat = new THREE.MeshBasicMaterial({
+        color: 0xf43f5e,
+        transparent: true,
+        opacity: 0.14,
+        side: THREE.DoubleSide,
+        depthWrite: false
+    });
+    const irBeam = new THREE.Mesh(beamGeo, beamMat);
+    irBeam.rotation.x = -Math.PI / 2;
+    irBeam.position.set(0, 0.05, 2.2);
+    irGroup.add(irBeam);
+    sensorCones.push(irBeam);
+
+    scene.add(irGroup);
+    registerComponent('irSensor', irGroup);
+    registerExplodable(irGroup, new THREE.Vector3(-1.8, 0, 0.6));
+    add3DLabel('IR Vehicle Sensor', irGroup, new THREE.Vector3(0, 0.55, 0));
+}
+
+// ============================================================================
+// 6. MAIN CONTROLLER ENCLOSURE BOX & INTERNAL HARDWARE
+// ============================================================================
+function buildControllerEnclosure() {
+    const boxCenter = new THREE.Vector3(0, 5.7, 1.05);
+    const boxMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.35 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 });
+
+    const encGroup = new THREE.Group();
+    encGroup.position.copy(boxCenter);
+
+    // Hollow Weatherproof Box (Back + 4 Walls so internals are clearly visible)
+    const w = 3.5, h = 4.1, d = 1.55, t = 0.14;
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(w, h, t), boxMat);
+    backWall.position.z = -d / 2;
+    backWall.castShadow = true;
+    backWall.receiveShadow = true;
+    encGroup.add(backWall);
+
+    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(t, h, d), boxMat);
+    leftWall.position.x = -w / 2 + t / 2;
+    encGroup.add(leftWall);
+
+    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(t, h, d), boxMat);
+    rightWall.position.x = w / 2 - t / 2;
+    encGroup.add(rightWall);
+
+    const topWall = new THREE.Mesh(new THREE.BoxGeometry(w, t, d), boxMat);
+    topWall.position.y = h / 2 - t / 2;
+    encGroup.add(topWall);
+
+    const botWall = new THREE.Mesh(new THREE.BoxGeometry(w, t, d), boxMat);
+    botWall.position.y = -h / 2 + t / 2;
+    encGroup.add(botWall);
+
+    // Inner Acrylic/DIN Backplate
+    const dinPlate = new THREE.Mesh(
+        new THREE.BoxGeometry(w - 0.36, h - 0.36, 0.08),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 })
+    );
+    dinPlate.position.z = -d / 2 + 0.12;
+    encGroup.add(dinPlate);
+
+    // External Wi-Fi / MQTT Antenna on top-right
+    const antBase = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 0.25, 12), darkMat);
+    antBase.position.set(1.15, h / 2 + 0.12, 0);
+    encGroup.add(antBase);
+
+    const antRod = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.75, 12), darkMat);
+    antRod.position.set(1.15, h / 2 + 1.05, 0);
+    encGroup.add(antRod);
+
+    // Cable Glands (top & bottom)
+    [-0.6, 0.0].forEach(gx => {
+        const glandTop = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.24, 12), darkMat);
+        glandTop.position.set(gx, h / 2 + 0.1, -0.3);
+        encGroup.add(glandTop);
+    });
+
+    scene.add(encGroup);
+    registerComponent('enclosure', encGroup);
+    add3DLabel('Controller Box & Antenna', encGroup, new THREE.Vector3(1.15, 3.1, 0));
+
+    // Hinged Clear/Smoked Acrylic Front Door (pivots on left edge)
+    const doorWrapper = new THREE.Group();
+    doorWrapper.position.set(boxCenter.x - w / 2, boxCenter.y, boxCenter.z + d / 2);
+
+    doorPivot = new THREE.Group();
+    doorWrapper.add(doorPivot);
+
+    const doorFrameMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.4, metalness: 0.4 });
+    const glassMat = new THREE.MeshPhysicalMaterial({
+        color: 0x94a3b8,
+        transparent: true,
+        opacity: 0.26,
+        roughness: 0.1,
+        metalness: 0.1
+    });
+
+    // Acrylic Window Pane
+    const pane = new THREE.Mesh(new THREE.BoxGeometry(w - 0.24, h - 0.24, 0.08), glassMat);
+    pane.position.set(w / 2, 0, 0.04);
+    doorPivot.add(pane);
+
+    // Door Outer Rim
+    const rimT = new THREE.Mesh(new THREE.BoxGeometry(w, 0.16, 0.12), doorFrameMat);
+    rimT.position.set(w / 2, h / 2 - 0.08, 0.04);
+    const rimB = rimT.clone(); rimB.position.y = -h / 2 + 0.08;
+    const rimL = new THREE.Mesh(new THREE.BoxGeometry(0.16, h, 0.12), doorFrameMat);
+    rimL.position.set(0.08, 0, 0.04);
+    const rimR = rimL.clone(); rimR.position.x = w - 0.08;
+    doorPivot.add(rimT, rimB, rimL, rimR);
+
+    // Side Latch Handle
+    const latch = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.55, 0.22), darkMat);
+    latch.position.set(w - 0.05, 0, 0.14);
+    doorPivot.add(latch);
+
+    scene.add(doorWrapper);
+    registerComponent('enclosure', doorWrapper);
+    registerExplodable(doorWrapper, new THREE.Vector3(0, 0, 2.6));
+
+    // --- INTERNAL MODULES MOUNTED ON BACKPLATE ---
+    const innerZ = boxCenter.z - d / 2 + 0.25;
+
+    // A. ESP32 Microcontroller (Top-Left)
+    const espGroup = new THREE.Group();
+    espGroup.position.set(boxCenter.x - 0.78, boxCenter.y + 0.95, innerZ);
+
+    const espPcb = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.9, 0.1), new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4 }));
+    espGroup.add(espPcb);
+
+    const rfShield = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.55, 0.14), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.85, roughness: 0.2 }));
+    rfShield.position.set(-0.28, 0, 0.08);
+    espGroup.add(rfShield);
+
+    // Gold Pin Headers
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.8, roughness: 0.2 });
+    const pinsT = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.08, 0.12), goldMat); pinsT.position.set(0, 0.36, 0.08);
+    const pinsB = pinsT.clone(); pinsB.position.y = -0.36;
+    espGroup.add(pinsT, pinsB);
+
+    // Blinking Blue Wi-Fi/MQTT LED & Red Fault LED
+    esp32WifiLed = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 1.5 });
+    const wifiLed = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), esp32WifiLed);
+    wifiLed.position.set(0.45, 0.15, 0.09);
+    espGroup.add(wifiLed);
+
+    esp32FaultLed = new THREE.MeshStandardMaterial({ color: 0x450a0a, emissive: 0x000000, emissiveIntensity: 0 });
+    const faultLed = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), esp32FaultLed);
+    faultLed.position.set(0.45, -0.15, 0.09);
+    espGroup.add(faultLed);
+
+    scene.add(espGroup);
+    registerComponent('esp32', espGroup);
+    registerExplodable(espGroup, new THREE.Vector3(-0.9, 0.4, 1.5));
+    add3DLabel('ESP32 Controller', espGroup, new THREE.Vector3(0, 0.6, 0.2));
+
+    // B. Current Sensor Module (Top-Right)
+    const currGroup = new THREE.Group();
+    currGroup.position.set(boxCenter.x + 0.82, boxCenter.y + 0.95, innerZ);
+
+    const currPcb = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.72, 0.1), new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.4 }));
+    currGroup.add(currPcb);
+
+    const termBlock = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.34, 0.26), new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.5 }));
+    termBlock.position.set(0.25, 0, 0.14);
+    currGroup.add(termBlock);
+
+    const icChip = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 0.1), darkMat);
+    icChip.position.set(-0.2, 0, 0.08);
+    currGroup.add(icChip);
+
+    scene.add(currGroup);
+    registerComponent('currentSensor', currGroup);
+    registerExplodable(currGroup, new THREE.Vector3(0.9, 0.4, 1.5));
+    add3DLabel('Current Sensor', currGroup, new THREE.Vector3(0, 0.52, 0.2));
+
+    // C. Regulated Power Supply & Backup UPS (Bottom-Left)
+    const pwrGroup = new THREE.Group();
+    pwrGroup.position.set(boxCenter.x - 0.78, boxCenter.y - 0.85, innerZ);
+
+    const psuBox = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.95, 0.42), new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.6, roughness: 0.35 }));
+    psuBox.position.set(0, 0.2, 0.18);
+    pwrGroup.add(psuBox);
+
+    const battPack = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.52, 0.36), new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.4 }));
+    battPack.position.set(0, -0.58, 0.16);
+    pwrGroup.add(battPack);
+
+    const pwrLed = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
+    pwrLed.position.set(0.48, 0.48, 0.4);
+    pwrGroup.add(pwrLed);
+
+    scene.add(pwrGroup);
+    registerComponent('powerUps', pwrGroup);
+    registerExplodable(pwrGroup, new THREE.Vector3(-0.9, -0.4, 1.5));
+    add3DLabel('Power & UPS', pwrGroup, new THREE.Vector3(0, -1.0, 0.3));
+
+    // D. 3-Channel Relay / LED Driver Module (Bottom-Right)
+    const relGroup = new THREE.Group();
+    relGroup.position.set(boxCenter.x + 0.82, boxCenter.y - 0.85, innerZ);
+
+    const relPcb = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.4, 0.1), new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4 }));
+    relGroup.add(relPcb);
+
+    const relayCubeMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35 });
+    const chKeys = ['red', 'yellow', 'green'];
+    const chColors = [0xef4444, 0xfacc15, 0x22c55e];
+
+    chKeys.forEach((ck, idx) => {
+        const cy = 0.42 - idx * 0.42;
+        const cube = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.32, 0.32), relayCubeMat);
+        cube.position.set(-0.15, cy, 0.18);
+        relGroup.add(cube);
+
+        const chMat = new THREE.MeshStandardMaterial({ color: 0x334155, emissive: 0x000000 });
+        const chLed = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), chMat);
+        chLed.position.set(0.35, cy, 0.08);
+        relGroup.add(chLed);
+        relayLeds[ck] = { mat: chMat, color: chColors[idx] };
+    });
+
+    scene.add(relGroup);
+    registerComponent('relayModule', relGroup);
+    registerExplodable(relGroup, new THREE.Vector3(0.9, -0.4, 1.5));
+    add3DLabel('3-Ch Relay Driver', relGroup, new THREE.Vector3(0, -0.9, 0.3));
+
+    // Neat Color-Coded Internal Wiring Tubes
+    const wirePaths = [
+        { color: 0xef4444, pts: [[-0.78, -0.35, 0.15], [-0.78, 0.45, 0.15]] }, // Power -> ESP32 (+5V)
+        { color: 0x38bdf8, pts: [[-0.1, 0.95, 0.15], [0.28, 0.95, 0.15]] },   // ESP32 -> Current Sensor
+        { color: 0xfacc15, pts: [[-0.1, 0.65, 0.15], [0.25, -0.4, 0.15]] },   // ESP32 -> Relay
+        { color: 0x22c55e, pts: [[0.82, -0.15, 0.15], [0.82, 0.58, 0.15]] }   // Relay -> Current Sensor
+    ];
+    wirePaths.forEach(wPath => {
+        const curve = new THREE.CatmullRomCurve3(
+            wPath.pts.map(p => new THREE.Vector3(boxCenter.x + p[0], boxCenter.y + p[1], innerZ + p[2]))
+        );
+        const tube = new THREE.Mesh(
+            new THREE.TubeGeometry(curve, 12, 0.025, 6, false),
+            new THREE.MeshStandardMaterial({ color: wPath.color, roughness: 0.5 })
+        );
+        scene.add(tube);
+    });
+}
+
+// ============================================================================
+// MAIN ANIMATION LOOP
+// ============================================================================
+function animate() {
+    requestAnimationFrame(animate);
+    const dt = Math.min(clock.getDelta(), 0.05);
+    const t = clock.elapsedTime;
+
+    // 1. Smooth Door Swing (0 to -115 degrees)
+    const targetDoor = state.doorOpen ? -2.01 : 0;
+    state.doorAngle += (targetDoor - state.doorAngle) * Math.min(1, dt * 8);
+    if (doorPivot) doorPivot.rotation.y = state.doorAngle;
+
+    // 2. Smooth Exploded View Interpolation
+    state.explodeCurrent += (state.explodeTarget - state.explodeCurrent) * Math.min(1, dt * 7);
+    explodableParts.forEach(part => {
+        part.group.position.copy(part.basePos).addScaledVector(part.offset, state.explodeCurrent);
+    });
+
+    // 3. Signal Cycle & Hardware LEDs
+    updateSignalHardware(dt, t);
+
+    // 4. Blinking ESP32 Wi-Fi LED
+    if (esp32WifiLed) {
+        esp32WifiLed.emissiveIntensity = 0.6 + 0.9 * Math.sin(t * 7);
+    }
+
+    // 5. Camera Preset Smooth Lerp
+    if (camLerp.active) {
+        camera.position.lerp(camLerp.pos, 0.08);
+        controls.target.lerp(camLerp.target, 0.08);
+        if (camera.position.distanceTo(camLerp.pos) < 0.08) camLerp.active = false;
+    }
+
+    controls.autoRotate = state.autoRotate;
+    controls.autoRotateSpeed = 1.6;
+    controls.update();
+
+    update3DLabels();
+    renderer.render(scene, camera);
+}
+
+function updateSignalHardware(dt, t) {
+    if (state.signalMode === 'auto') {
+        state.autoTimer += dt;
+        const cycle = state.autoTimer % 9;
+        state.activeColor = cycle < 4 ? 'green' : (cycle < 5.5 ? 'yellow' : 'red');
+    } else if (state.signalMode === 'fault') {
+        state.activeColor = 'green'; // Controller commands Green ON
+    } else {
+        state.activeColor = state.signalMode;
+    }
+
+    const isFault = state.signalMode === 'fault';
+
+    ['red', 'yellow', 'green'].forEach(col => {
+        const commanded = state.activeColor === col;
+        const physicallyLit = commanded && !(isFault && col === 'green');
+
+        const led = signalLeds[col];
+        led.mat.emissive.setHex(physicallyLit ? led.onColor : 0x000000);
+        led.mat.emissiveIntensity = physicallyLit ? 2.4 : 0;
+        signalLights[col].intensity = physicallyLit ? 1.4 : 0;
+
+        // Relay channel LED reflects commanded state
+        const rLed = relayLeds[col];
+        if (rLed) {
+            rLed.mat.emissive.setHex(commanded ? rLed.color : 0x000000);
+            rLed.mat.emissiveIntensity = commanded ? 2.0 : 0;
+        }
+    });
+
+    // ESP32 Fault LED flashes red during lamp fault
+    if (esp32FaultLed) {
+        if (isFault) {
+            esp32FaultLed.emissive.setHex(0xef4444);
+            esp32FaultLed.emissiveIntensity = 1.2 + 1.2 * Math.sin(t * 14);
+        } else {
+            esp32FaultLed.emissive.setHex(0x000000);
+            esp32FaultLed.emissiveIntensity = 0;
+        }
+    }
+
+    // Update Telemetry Strip
+    const cmdEl = document.getElementById('tel-cmd');
+    const ldrEl = document.getElementById('tel-ldr');
+    const currEl = document.getElementById('tel-curr');
+
+    cmdEl.textContent = state.activeColor.toUpperCase();
+    cmdEl.className = 'font-semibold ' + (state.activeColor === 'red' ? 'text-rose-400' : state.activeColor === 'yellow' ? 'text-amber-300' : 'text-emerald-400');
+
+    if (isFault) {
+        ldrEl.textContent = 'DARK (FAULT)';
+        ldrEl.className = 'font-semibold text-rose-400';
+        currEl.textContent = '0.00 A';
+        currEl.className = 'font-semibold text-rose-400';
+    } else {
+        ldrEl.textContent = 'LIT (OK)';
+        ldrEl.className = 'font-semibold text-emerald-400';
+        currEl.textContent = state.activeColor === 'yellow' ? '0.38 A' : '0.42 A';
+        currEl.className = 'font-semibold text-sky-300';
+    }
+}
+
+// ============================================================================
+// UI CONTROLS & INTERACTION HELPERS
+// ============================================================================
+function toggleLeftPanel() {
+    document.getElementById('left-panel').classList.toggle('hidden');
+    document.getElementById('left-chevron').classList.toggle('rotate-180');
+}
+
+function toggleDoor() {
+    state.doorOpen = !state.doorOpen;
+    const btn = document.getElementById('btn-door');
+    const badge = document.getElementById('badge-door');
+    if (state.doorOpen) {
+        btn.className = 'w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold border transition bg-sky-500/20 border-sky-400/60 text-white';
+        badge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-sky-500 text-white font-bold';
+        badge.textContent = 'OPEN';
+    } else {
+        btn.className = 'w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold border transition bg-slate-800/70 border-slate-700/70 text-slate-200 hover:bg-slate-800';
+        badge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-slate-700 text-slate-300';
+        badge.textContent = 'CLOSED';
+    }
+}
+
+function setExplode(val) {
+    state.explodeTarget = Number(val) / 100;
+    document.getElementById('explode-val').textContent = val + '%';
+}
+
+function toggleCones(checked) {
+    state.showCones = checked;
+    sensorCones.forEach(c => c.visible = checked);
+}
+
+function toggleLabels(checked) {
+    state.showLabels = checked;
+    document.getElementById('labels-layer').style.display = checked ? 'block' : 'none';
+}
+
+function toggleAutoRotate(checked) {
+    state.autoRotate = checked;
+}
+
+function setSignalMode(mode) {
+    state.signalMode = mode;
+    document.querySelectorAll('.sig-btn').forEach(b => {
+        b.className = 'sig-btn px-2.5 py-2 rounded-xl text-xs font-semibold border transition bg-slate-800/60 border-slate-700/60 text-slate-300 hover:bg-slate-800';
+    });
+    const activeBtn = document.getElementById('sig-' + mode);
+    if (mode === 'fault') {
+        activeBtn.className = 'sig-btn w-full px-3 py-2.5 rounded-xl text-xs font-semibold border transition bg-rose-500/25 border-rose-500 text-white flex items-center justify-center gap-2';
+    } else {
+        activeBtn.className = 'sig-btn px-2.5 py-2 rounded-xl text-xs font-semibold border transition bg-sky-500/20 border-sky-400/60 text-white';
+        document.getElementById('sig-fault').className = 'sig-btn w-full px-3 py-2.5 rounded-xl text-xs font-semibold border transition bg-slate-800/60 border-rose-500/30 text-rose-300 hover:bg-rose-500/15 flex items-center justify-center gap-2';
+    }
+    document.getElementById('fault-banner').classList.toggle('hidden', mode !== 'fault');
+}
+
+function setCameraPreset(preset) {
+    document.querySelectorAll('.cam-btn').forEach(b => {
+        b.className = 'cam-btn px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition text-slate-300 hover:text-white hover:bg-slate-700/60';
+    });
+    document.getElementById('cam-' + preset).className = 'cam-btn px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition bg-sky-500 text-white shadow';
+
+    if (preset === 'full') {
+        camLerp.pos.set(10.5, 9.5, 16.5);
+        camLerp.target.set(0.8, 6.2, 0.2);
+    } else if (preset === 'box') {
+        camLerp.pos.set(1.6, 6.2, 8.2);
+        camLerp.target.set(0, 5.7, 1.0);
+        if (!state.doorOpen) toggleDoor();
+    } else if (preset === 'signal') {
+        camLerp.pos.set(6.5, 10.2, 6.8);
+        camLerp.target.set(3.2, 9.4, 0.4);
+    } else if (preset === 'sensors') {
+        camLerp.pos.set(-7.5, 8.8, 9.5);
+        camLerp.target.set(-0.4, 7.6, 0.4);
+    }
+    camLerp.active = true;
+}
+
+// ============================================================================
+// REGISTRATION, LABELS & CLICK-TO-INSPECT
+// ============================================================================
+function registerComponent(key, group) {
+    if (!componentGroups[key]) componentGroups[key] = [];
+    componentGroups[key].push(group);
+    group.traverse(child => {
+        if (child.isMesh) {
+            child.userData.compKey = key;
+            clickableMeshes.push(child);
+        }
+    });
+}
+
+function registerExplodable(group, offsetVec) {
+    explodableParts.push({
+        group,
+        basePos: group.position.clone(),
+        offset: offsetVec
+    });
+}
+
+function add3DLabel(text, parentGroup, localOffset) {
+    const el = document.createElement('div');
+    el.className = 'label-3d';
+    el.textContent = text;
+    document.getElementById('labels-layer').appendChild(el);
+    labels3D.push({ el, parentGroup, localOffset });
+}
+
+function update3DLabels() {
+    if (!state.showLabels) return;
+    const hw = window.innerWidth / 2;
+    const hh = window.innerHeight / 2;
+    const worldPos = new THREE.Vector3();
+
+    labels3D.forEach(item => {
+        worldPos.copy(item.localOffset).applyMatrix4(item.parentGroup.matrixWorld);
+        worldPos.project(camera);
+        if (worldPos.z > 1) {
+            item.el.style.opacity = '0';
+        } else {
+            item.el.style.opacity = '1';
+            item.el.style.left = `${worldPos.x * hw + hw}px`;
+            item.el.style.top = `${-worldPos.y * hh + hh}px`;
+        }
+    });
+}
+
+function setupClickToInspect() {
+    const raycaster = new THREE.Raycaster();
+    const mouse = new THREE.Vector2();
+    let downPt = { x: 0, y: 0 };
+
+    renderer.domElement.addEventListener('pointerdown', e => {
+        downPt = { x: e.clientX, y: e.clientY };
+    });
+
+    renderer.domElement.addEventListener('pointerup', e => {
+        if (Math.hypot(e.clientX - downPt.x, e.clientY - downPt.y) > 6) return;
+        mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+        mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+
+        raycaster.setFromCamera(mouse, camera);
+        const hits = raycaster.intersectObjects(clickableMeshes, false);
+        if (hits.length > 0) {
+            selectComponent(hits[0].object.userData.compKey);
+        }
+    });
+}
+
+function selectComponent(key) {
+    if (!COMPONENT_DATA[key]) return;
+    clearHighlight();
+    state.selectedKey = key;
+
+    // Apply subtle cyan emissive tint to selected component
+    (componentGroups[key] || []).forEach(grp => {
+        grp.traverse(child => {
+            if (child.isMesh && child.material && child.material.emissive && !Object.values(signalLeds).some(s => s.mesh === child)) {
+                child.userData.origEmissive = child.material.emissive.getHex();
+                child.material.emissive.setHex(0x0284c7);
+                child.material.emissiveIntensity = 0.35;
+            }
+        });
+    });
+
+    const info = COMPONENT_DATA[key];
+    document.getElementById('insp-category').textContent = info.category;
+    document.getElementById('insp-name').textContent = info.name;
+    document.getElementById('insp-role').textContent = info.role;
+    document.getElementById('insp-interface').textContent = info.iface;
+    document.getElementById('insp-reset').classList.remove('hidden');
+
+    // Ensure inspector card is visible on mobile too
+    const card = document.getElementById('inspector-card');
+    card.classList.remove('hidden');
+    card.classList.add('flex');
+}
+
+function clearHighlight() {
+    if (!state.selectedKey) return;
+    (componentGroups[state.selectedKey] || []).forEach(grp => {
+        grp.traverse(child => {
+            if (child.isMesh && child.userData.origEmissive !== undefined) {
+                child.material.emissive.setHex(child.userData.origEmissive);
+                child.material.emissiveIntensity = 0;
+                delete child.userData.origEmissive;
+            }
+        });
+    });
+}
+
+function clearSelection() {
+    clearHighlight();
+    state.selectedKey = null;
+    document.getElementById('insp-category').textContent = 'Hardware Assembly';
+    document.getElementById('insp-name').textContent = 'TrafficSync Prototype Unit';
+    document.getElementById('insp-role').textContent = 'Click any 3D hardware component on the mast or inside the controller enclosure to inspect its capstone function and wiring interface.';
+    document.getElementById('insp-interface').textContent = 'Wi-Fi / MQTT • GPIO • ADC • USB • 5V/12V DC';
+    document.getElementById('insp-reset').classList.add('hidden');
+}
+
+function onWindowResize() {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+}
+
+window.onload = init;
+</script>
+</body>
+</html>
